@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.1](https://github.com/konfidence-project/.github/compare/v5.0.0...v5.0.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ci:** use squash for signed dependency auto-merges ([#122](https://github.com/konfidence-project/.github/issues/122)) ([88fd7b8](https://github.com/konfidence-project/.github/commit/88fd7b892ffb5733cc9751f3fc7d6d0ccdbbb23a))
+
 ## [5.0.0](https://github.com/konfidence-project/.github/compare/v4.8.0...v5.0.0) (2026-11-27)
 
 
