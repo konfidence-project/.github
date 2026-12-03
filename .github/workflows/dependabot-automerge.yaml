@@ -5,7 +5,7 @@ name: Dependabot Automerge
 on:
   workflow_call:
     secrets:
-      KONFIDENCE_PROJECT_REPO_ACCESS_PRIVATE_KEY:
+      KONFIDENCE_PROJECT_APPROVAL_PRIVATE_KEY:
         required: true
   pull_request_target:
 permissions: {}
@@ -31,16 +31,16 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
         with:
           github-token: ${{ github.token }}
-      - name: Mint repository-scoped approval token
+      - name: Mint repository-scoped approval bot token
         id: app-token
         if: >-
           steps.metadata.outputs.package-ecosystem != '' &&
           steps.metadata.outputs.package-ecosystem != 'github_actions' &&
           contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
-        uses: konfidence-project/.github/.github/actions/github-app-auth@5e9b632f4421802e0e424b6340de6f13e50cba70
+        uses: konfidence-project/.github/.github/actions/github-app-auth@0f9c7cb51a008531b2e1e7d01643a0c98e98fa10 # v5.0.1
         with:
-          client-id: ${{ vars.GH_APP_ID }}
-          private-key: ${{ secrets.KONFIDENCE_PROJECT_REPO_ACCESS_PRIVATE_KEY }}
+          client-id: ${{ vars.KONFIDENCE_APPROVAL_CLIENT_ID }}
+          private-key: ${{ secrets.KONFIDENCE_PROJECT_APPROVAL_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
@@ -61,5 +61,4 @@ jobs:
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
             -f event=APPROVE -f commit_id="$HEAD_SHA" --silent
-          # GitHub cannot automatically sign rebase merges.
           gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
