@@ -1,5 +1,16 @@
 # Changelog
 
+## [6.0.0](https://github.com/konfidence-project/.github/compare/v5.0.1...v6.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ci:** use the dedicated approval bot for Dependabot
+
+### Features
+
+* **ci:** use the dedicated approval bot for Dependabot ([448f6e7](https://github.com/konfidence-project/.github/commit/448f6e76c9636679a27906d16198a53d3344946b))
+
 ## [5.0.1](https://github.com/konfidence-project/.github/compare/v5.0.0...v5.0.1) (2026-11-30)
 
 
