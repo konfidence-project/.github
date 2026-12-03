@@ -5,8 +5,6 @@ name: Dependabot Automerge
 on:
   workflow_call:
     secrets:
-      KONFIDENCE_PROJECT_REPO_ACCESS_PRIVATE_KEY:
-        required: true
       KONFIDENCE_PROJECT_APPROVAL_PRIVATE_KEY:
         required: true
   pull_request_target:
@@ -33,8 +31,8 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
         with:
           github-token: ${{ github.token }}
-      - name: Mint repository-scoped review token
-        id: reviewer
+      - name: Mint repository-scoped approval bot token
+        id: app-token
         if: >-
           steps.metadata.outputs.package-ecosystem != '' &&
           steps.metadata.outputs.package-ecosystem != 'github_actions' &&
@@ -45,22 +43,12 @@ jobs:
           private-key: ${{ secrets.KONFIDENCE_PROJECT_APPROVAL_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-pull-requests: write
-      - name: Mint repository-scoped merge token
-        id: merger
-        if: steps.reviewer.outputs.token != ''
-        uses: konfidence-project/.github/.github/actions/github-app-auth@5e9b632f4421802e0e424b6340de6f13e50cba70
-        with:
-          client-id: ${{ vars.GH_APP_ID }}
-          private-key: ${{ secrets.KONFIDENCE_PROJECT_REPO_ACCESS_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
       - name: Approve the exact commit and enable auto-merge
-        if: steps.merger.outputs.token != ''
+        if: steps.app-token.outputs.token != ''
         env:
-          GH_TOKEN: ${{ steps.merger.outputs.token }}
-          REVIEW_TOKEN: ${{ steps.reviewer.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -72,6 +60,6 @@ jobs:
             echo 'PR changed, closed, or became a draft; leaving it for a fresh run.'
             exit 0
           fi
-          GH_TOKEN="$REVIEW_TOKEN" gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
             -f event=APPROVE -f commit_id="$HEAD_SHA" --silent
           gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
