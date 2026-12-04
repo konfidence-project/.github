@@ -18,6 +18,7 @@ Add to your project's `renovate.json`:
 ## Features Included
 
 - **Auto-merge**: Patch updates and digests are automatically merged
+- **Release cooldown**: Helm chart and Helm-values image updates wait at least seven days after release
 - **Semantic commits**: All updates use conventional commit format
 - **Smart grouping**: Related updates are grouped together
 - **Security focused**: Vulnerability updates are prioritized
