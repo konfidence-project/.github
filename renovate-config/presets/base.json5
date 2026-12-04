@@ -27,6 +27,16 @@
   ],
   packageRules: [
     {
+      // Hermit has no release timestamps; keep its existing update policy.
+      matchManagers: [
+        "helmv3",
+        "helm-values"
+      ],
+      minimumReleaseAge: "7 days",
+      minimumReleaseAgeBehaviour: "timestamp-required",
+      internalChecksFilter: "strict"
+    },
+    {
       groupName: "go toolchain",
       matchManagers: [
         "hermit"
