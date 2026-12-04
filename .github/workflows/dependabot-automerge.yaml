@@ -1,64 +1,149 @@
 name: Dependabot Automerge
-# Metadata only: never check out or execute pull request code.
-# Approve eligible dependency updates as the bot, then enable auto-merge.
-# Required checks and any applicable CODEOWNER reviews still apply.
+
 on:
   workflow_call:
     secrets:
       KONFIDENCE_PROJECT_APPROVAL_PRIVATE_KEY:
         required: true
-  pull_request_target:
+
 permissions: {}
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: dependabot-merge-${{ github.repository }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
 jobs:
-  automerge:
-    # Immutable github.com account ID for dependabot[bot]. Check both the
-    # event sender and PR author; a human push to a bot-owned PR is not enough.
+  merge:
+    name: Merge Dependabot PR
     if: >-
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'workflow_run' &&
       github.ref == 'refs/heads/main' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.sender.id == 49699333 &&
-      github.event.pull_request.user.id == 49699333 &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.repository.default_branch == 'main' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.id == 49699333 &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.pull_requests[0].number != null &&
+      github.event.workflow_run.pull_requests[1].number == null
     environment: automation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
-      contents: read
-      pull-requests: read
+      checks: read # Inspect PR checks.
+      contents: read # Verify commits through the API.
+      pull-requests: read # Validate the current PR and its commits.
+      statuses: read # Include legacy commit statuses.
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: Fetch update metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
-        with:
-          github-token: ${{ github.token }}
-      - name: Mint repository-scoped approval bot token
+      - name: Validate current PR
+        id: pr
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          jq -e --arg sha "$HEAD_SHA" --argjson repo "$GITHUB_REPOSITORY_ID" '
+            .state == "open" and .draft == false and .mergeable == true and
+            .user.id == 49699333 and .head.sha == $sha and .base.ref == "main" and
+            .head.repo.id == $repo and .base.repo.id == $repo
+          ' "$RUNNER_TEMP/pr.json" > /dev/null || exit 0
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify all commits are from Dependabot
+        id: commits
+        if: steps.pr.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          # Reject human-appended commits, even on a Dependabot-owned PR.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100" |
+            jq 'add' > "$RUNNER_TEMP/commits.json"
+          jq -e --argjson count "$(jq '.commits' "$RUNNER_TEMP/pr.json")" '
+            length == $count and length > 0 and all(.[];
+              .author.id == 49699333 and
+              (.committer.id == 49699333 or .committer.id == 19864447) and
+              .commit.verification.verified == true)
+          ' "$RUNNER_TEMP/commits.json" > /dev/null || exit 0
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Allow only minor and patch updates
+        id: version-check
+        if: steps.commits.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          # Only read Dependabot's declared types; do not infer versions from prose.
+          ruby -rjson -ryaml - "$RUNNER_TEMP/commits.json" <<'RUBY' || exit 0
+          allowed = %w[version-update:semver-minor version-update:semver-patch]
+          eligible = JSON.parse(File.read(ARGV.fetch(0))).all? do |commit|
+            message = commit.fetch("commit").fetch("message")
+            yaml = message[/^---\r?\n(.*?)^\.\.\.[ \t]*\r?$/m, 1]
+            metadata = YAML.safe_load(yaml || "") || {}
+            dependencies = metadata.fetch("updated-dependencies", [])
+            dependencies.any? && dependencies.all? { |dependency| allowed.include?(dependency["update-type"]) }
+          end
+          exit(eligible ? 0 : 1)
+          RUBY
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check required CI checks
+        id: required-checks
+        if: steps.version-check.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          gh pr checks "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --required || exit 0
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Determine merge mode
+        id: verify
+        if: steps.required-checks.outputs.eligible == 'true'
+        run: |
+          set -euo pipefail
+          mode=$(gh api graphql -f query='
+            query($owner: String!, $repo: String!, $number: Int!) {
+              repository(owner: $owner, name: $repo) {
+                mergeQueue(branch: "main") { id }
+                pullRequest(number: $number) { mergeQueueEntry { id } }
+              }
+            }' -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
+            -F number="$PR_NUMBER" --jq '
+              if .data.repository == null then error("Repository unavailable") else
+              .data.repository | if .pullRequest.mergeQueueEntry then "queued"
+              elif .mergeQueue then "queue" else "direct" end end')
+          [[ "$mode" != queued ]] || exit 0
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - name: Create repository-scoped approval token
         id: app-token
-        if: >-
-          steps.metadata.outputs.package-ecosystem != '' &&
-          steps.metadata.outputs.package-ecosystem != 'github_actions' &&
-          contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
-        uses: konfidence-project/.github/.github/actions/github-app-auth@0f9c7cb51a008531b2e1e7d01643a0c98e98fa10 # v5.0.1
+        if: steps.verify.outputs.mode != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.KONFIDENCE_APPROVAL_CLIENT_ID }}
           private-key: ${{ secrets.KONFIDENCE_PROJECT_APPROVAL_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Approve the exact commit and enable auto-merge
-        if: steps.app-token.outputs.token != ''
+
+      - name: Approve and merge or request queue admission
+        if: steps.verify.outputs.mode != ''
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MODE: ${{ steps.verify.outputs.mode }}
         run: |
           set -euo pipefail
-          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
-            --jq '[.state, .head.sha, .base.ref, (.draft | tostring)] | join(" ")')
-          if [[ "$current" != "open $HEAD_SHA main false" ]]; then
-            echo 'PR changed, closed, or became a draft; leaving it for a fresh run.'
-            exit 0
-          fi
+          snapshot='[.state,.draft,.user.id,.head.sha,.head.repo.id,.base.ref,.base.sha,.base.repo.id,.merge_commit_sha]'
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | jq -c "$snapshot")
+          [[ "$current" == "$(jq -c "$snapshot" "$RUNNER_TEMP/pr.json")" ]] || exit 0
           gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
             -f event=APPROVE -f commit_id="$HEAD_SHA" --silent
-          gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+          if [[ "$MODE" == direct ]]; then
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
+              -f sha="$HEAD_SHA" -f merge_method=squash --jq \
+              'if .merged then .message else error(.message) end'
+          else
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge-async" \
+              -f sha="$HEAD_SHA" -f merge_action=merge_queue -F bypass_rules=true
+            echo 'Queue admission requested; GitHub processes this asynchronously.'
+          fi
