@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.1.0](https://github.com/konfidence-project/.github/compare/v6.0.0...v6.1.0) (2026-12-07)
+
+
+### Features
+
+* remove dependabot automerge workflow ([#131](https://github.com/konfidence-project/.github/issues/131)) ([1a30f5b](https://github.com/konfidence-project/.github/commit/1a30f5b2ffec560a5c3afa7b10e3c66923af57c4))
+
+
+### Bug Fixes
+
+* dependabot automerge for merge queue, get result of merge-async ([04b2f6f](https://github.com/konfidence-project/.github/commit/04b2f6ff1c3bc9ff9de367513853c7fdbd43f3c0))
+
 ## [6.0.0](https://github.com/konfidence-project/.github/compare/v5.0.1...v6.0.0) (2026-12-03)
 
 
