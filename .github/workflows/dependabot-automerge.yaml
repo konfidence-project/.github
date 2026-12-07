@@ -95,28 +95,9 @@ jobs:
           gh pr checks "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --required || exit 0
           echo "eligible=true" >> "$GITHUB_OUTPUT"
 
-      - name: Determine merge mode
-        id: verify
-        if: steps.required-checks.outputs.eligible == 'true'
-        run: |
-          set -euo pipefail
-          mode=$(gh api graphql -f query='
-            query($owner: String!, $repo: String!, $number: Int!) {
-              repository(owner: $owner, name: $repo) {
-                mergeQueue(branch: "main") { id }
-                pullRequest(number: $number) { mergeQueueEntry { id } }
-              }
-            }' -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
-            -F number="$PR_NUMBER" --jq '
-              if .data.repository == null then error("Repository unavailable") else
-              .data.repository | if .pullRequest.mergeQueueEntry then "queued"
-              elif .mergeQueue then "queue" else "direct" end end')
-          [[ "$mode" != queued ]] || exit 0
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-
       - name: Create repository-scoped approval token
         id: app-token
-        if: steps.verify.outputs.mode != ''
+        if: steps.required-checks.outputs.eligible == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.KONFIDENCE_APPROVAL_CLIENT_ID }}
@@ -127,10 +108,9 @@ jobs:
           permission-pull-requests: write
 
       - name: Approve and merge or request queue admission
-        if: steps.verify.outputs.mode != ''
+        if: steps.required-checks.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          MODE: ${{ steps.verify.outputs.mode }}
         run: |
           set -euo pipefail
           snapshot='[.state,.draft,.user.id,.head.sha,.head.repo.id,.base.ref,.base.sha,.base.repo.id,.merge_commit_sha]'
@@ -138,12 +118,37 @@ jobs:
           [[ "$current" == "$(jq -c "$snapshot" "$RUNNER_TEMP/pr.json")" ]] || exit 0
           gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
             -f event=APPROVE -f commit_id="$HEAD_SHA" --silent
-          if [[ "$MODE" == direct ]]; then
-            gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
-              -f sha="$HEAD_SHA" -f merge_method=squash --jq \
-              'if .merged then .message else error(.message) end'
-          else
-            gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge-async" \
-              -f sha="$HEAD_SHA" -f merge_action=merge_queue -F bypass_rules=true
-            echo 'Queue admission requested; GitHub processes this asynchronously.'
-          fi
+          # GitHub selects the queue when configured, otherwise a direct squash merge.
+          # Queued merges use the merge method configured on the queue.
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge-async"
+          response=$(gh api --method PUT "$endpoint" \
+            -f sha="$HEAD_SHA" -f merge_action=default \
+            -f merge_method=squash -F bypass_rules=true)
+          deadline=$((SECONDS + 120))
+          while true; do
+            printf '%s\n' "$response" | jq .
+            status=$(jq -er '.status' <<< "$response")
+            case "$status" in
+              enqueued|merged)
+                echo "Merge request completed: $status"
+                exit 0
+                ;;
+              failed)
+                echo '::error::Async merge request failed; see response above.'
+                exit 1
+                ;;
+              pending)
+                ;; # Continue polling below.
+              *)
+                echo "::error::Merge request returned '$status'; see response above."
+                exit 1
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              echo '::error::Merge request timed out; see UUID above.'
+              exit 1
+            fi
+            uuid=$(jq -er '.details.uuid' <<< "$response")
+            sleep 5
+            response=$(gh api --method GET "$endpoint/$uuid")
+          done
