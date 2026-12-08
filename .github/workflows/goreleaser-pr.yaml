@@ -16,7 +16,7 @@ jobs:
       - name: Activate repository Hermit environment
         run: ./bin/hermit env --raw >> "$GITHUB_ENV"
       - name: Build snapshot without publishing
-        uses: konfidence-project/.github/.github/actions/goreleaser@5e9b632f4421802e0e424b6340de6f13e50cba70 # reviewed helper candidate; retain/reconcile before release
+        uses: konfidence-project/.github/.github/actions/goreleaser@bd68169ad8044d5cc57b116e1718988d6a9b11f9 # v7.0.0
         with:
           mode: pr
           snapshot-tag: ${{ github.sha }}
