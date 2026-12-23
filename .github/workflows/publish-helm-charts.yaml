@@ -112,49 +112,15 @@ jobs:
             fi
           done
 
-          push_chart() (
-            local package=$1 registry="oci://${REGISTRY}/charts"
-            local output delay metadata name version check_dir
-            for delay in 5 15 30 0; do
-              if output=$(helm push "$package" "$registry" 2>&1); then
-                echo "$output"
-                return 0
-              fi
-              echo "$output" >&2
-              # Only retry a missing manifest during OCI tagging.
-              if ! grep -Eq 'failed to perform "Tag" on destination: sha256:[[:xdigit:]]{64}: not found$' <<< "$output"; then
-                return 1
-              fi
-
-              if (( delay > 0 )); then
-                echo "Checking publication in ${delay}s before retrying $package"
-                sleep "$delay"
-              fi
-
-              # A failed push may still have published the tag.
-              if [[ -z ${check_dir:-} ]]; then
-                check_dir=$(mktemp -d)
-                trap 'rm -rf "$check_dir"' EXIT
-                metadata=$(helm show chart "$package")
-                name=$(yq -r '.name' <<< "$metadata")
-                version=$(yq -r '.version' <<< "$metadata")
-              fi
-              if output=$(helm pull "$registry/$name" --version "$version" --destination "$check_dir" 2>&1); then
-                if ! cmp -s "$package" "$check_dir/$name-$version.tgz"; then
-                  echo "Published chart differs from $package" >&2
-                  return 1
-                fi
-                echo "Confirmed $package is already published"
-                return 0
-              fi
-              echo "$output" >&2
-              if [[ $output != *"not found"* && $output != *"404 Not Found"* ]]; then
-                return 1
-              fi
-            done
-            return 1
-          )
-
           for CHART_PACKAGE in dist/*.tgz; do
-            push_chart "$CHART_PACKAGE"
+            for delay in 5 15 30 0; do
+              if helm push "${CHART_PACKAGE}" "oci://${REGISTRY}/charts"; then
+                break
+              fi
+              if (( delay == 0 )); then
+                exit 1
+              fi
+              echo "Helm push failed. Retrying in ${delay}s..."
+              sleep "$delay"
+            done
           done
