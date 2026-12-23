@@ -113,5 +113,14 @@ jobs:
           done
 
           for CHART_PACKAGE in dist/*.tgz; do
-            helm push "${CHART_PACKAGE}" "oci://${REGISTRY}/charts"
+            for delay in 5 15 30 0; do
+              if helm push "${CHART_PACKAGE}" "oci://${REGISTRY}/charts"; then
+                break
+              fi
+              if (( delay == 0 )); then
+                exit 1
+              fi
+              echo "Helm push failed. Retrying in ${delay}s..."
+              sleep "$delay"
+            done
           done
