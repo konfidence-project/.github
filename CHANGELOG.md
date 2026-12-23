@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.0.1](https://github.com/konfidence-project/.github/compare/v7.0.0...v7.0.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* retry failed Helm chart pushes ([#135](https://github.com/konfidence-project/.github/issues/135)) ([5570adf](https://github.com/konfidence-project/.github/commit/5570adfe0ceb64b895b7c4e66c9249e5517bdc3c))
+
 ## [7.0.0](https://github.com/konfidence-project/.github/compare/v6.1.0...v7.0.0) (2026-12-07)
 
 
